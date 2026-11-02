@@ -13,7 +13,7 @@ export const ADDON_METADATA = {
   name: "Better Smelters",
   author: "Dorios Studios",
   identifier: "better_smelters",
-  version: "1.5.0",
+  version: "1.5.5",
   dependencies: {},
 };
 

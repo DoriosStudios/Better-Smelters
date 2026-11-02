@@ -1,0 +1,4 @@
+{
+  "description": "This update improves furnace interaction with dedicated selection outlines and preserves furnace upgrades when interacting with their inventories.",
+  "highlights": "- All 11 furnace tiers show selection outlines while targeted.\n- Furnace upgrades work through block and inventory interactions.\n- Furnace inventories remain available beside neighboring air."
+}
