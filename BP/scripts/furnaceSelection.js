@@ -153,6 +153,12 @@ system.runInterval(() => {
   active = next;
 }, 2);
 
+world.afterEvents.entityHitEntity.subscribe(({ damagingEntity: player, hitEntity }) => {
+  if (player.typeId === "minecraft:player" && isFurnace(hitEntity)) {
+    player.onScreenDisplay.setActionBar("Sneak to Mine");
+  }
+});
+
 // Reset saved selection and recenter entities from the old y + 0.25 placement.
 world.afterEvents.entityLoad.subscribe(({ entity }) => {
   if (!isFurnace(entity)) return;
