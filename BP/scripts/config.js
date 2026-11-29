@@ -49,11 +49,33 @@ export const upgrades = {
 
 export const baseSettings = { baseCost: 100, baseSpeed: 1 }
 
+const burnableWoods = [
+    "acacia", "birch", "cherry", "dark_oak", "jungle",
+    "mangrove", "oak", "pale_oak", "poplar", "spruce",
+];
+
+const terracottaColors = [
+    "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+    "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black",
+];
+
+const metalEquipment = [
+    "axe", "boots", "chestplate", "helmet", "hoe", "leggings",
+    "nautilus_armor", "pickaxe", "shovel", "spear", "sword",
+];
+
+function vanillaRecipes(inputs, output) {
+    return Object.fromEntries(inputs.map(input => [
+        "minecraft:" + input,
+        { output: "minecraft:" + output },
+    ]));
+}
+
 /**
  * Recipes supported by Better Smelters furnaces.
  *
  * Each key represents an input item identifier, and its value specifies
- * the resulting output item, required input quantity, and output amount.
+ * the resulting output item. Each recipe cooks one input into one output.
  *
  * @constant
  * @type {Record<string, { output: string }>}
@@ -170,6 +192,9 @@ export const furnaceRecipes = {
     "minecraft:sand": {
         output: "minecraft:glass"
     },
+    "minecraft:red_sand": {
+        output: "minecraft:glass"
+    },
     "minecraft:cobblestone": {
         output: "minecraft:stone"
     },
@@ -183,7 +208,7 @@ export const furnaceRecipes = {
         output: "minecraft:smooth_stone"
     },
     "minecraft:quartz_block": {
-        output: "minecraft:quartz_block"
+        output: "minecraft:smooth_quartz"
     },
     "minecraft:clay_ball": {
         output: "minecraft:brick"
@@ -200,13 +225,13 @@ export const furnaceRecipes = {
     "minecraft:clay": {
         output: "minecraft:hardened_clay"
     },
-    "minecraft:stonebrick": {
-        output: "minecraft:stonebrick"
+    "minecraft:stone_bricks": {
+        output: "minecraft:cracked_stone_bricks"
     },
     "minecraft:polished_blackstone_bricks": {
         output: "minecraft:cracked_polished_blackstone_bricks"
     },
-    "minecraft:coobled_deepslate": {
+    "minecraft:cobbled_deepslate": {
         output: "minecraft:deepslate"
     },
     "minecraft:deepslate_bricks": {
@@ -215,59 +240,14 @@ export const furnaceRecipes = {
     "minecraft:deepslate_tiles": {
         output: "minecraft:cracked_deepslate_tiles"
     },
+    "minecraft:wet_sponge": {
+        output: "minecraft:sponge"
+    },
+    "minecraft:resin_clump": {
+        output: "minecraft:resin_brick"
+    },
     "minecraft:cactus": {
         output: "minecraft:green_dye"
-    },
-    "minecraft:oak_log": {
-        output: "minecraft:charcoal"
-    },
-    "minecraft:spruce_log": {
-        output: "minecraft:charcoal"
-    },
-    "minecraft:birch_log": {
-        output: "minecraft:charcoal"
-    },
-    "minecraft:jungle_log": {
-        output: "minecraft:charcoal"
-    },
-    "minecraft:acacia_log": {
-        output: "minecraft:charcoal"
-    },
-    "minecraft:dark_oak_log": {
-        output: "minecraft:charcoal"
-    },
-    "minecraft:cherry_log": {
-        output: "minecraft:charcoal"
-    },
-    "minecraft:mangrove_log": {
-        output: "minecraft:charcoal"
-    },
-    "minecraft:stripped_oak_log": {
-        output: "minecraft:charcoal"
-    },
-    "minecraft:stripped_spruce_log": {
-        output: "minecraft:charcoal"
-    },
-    "minecraft:stripped_birch_log": {
-        output: "minecraft:charcoal"
-    },
-    "minecraft:stripped_jungle_log": {
-        output: "minecraft:charcoal"
-    },
-    "minecraft:stripped_acacia_log": {
-        output: "minecraft:charcoal"
-    },
-    "minecraft:stripped_dark_oak_log": {
-        output: "minecraft:charcoal"
-    },
-    "minecraft:stripped_cherry_log": {
-        output: "minecraft:charcoal"
-    },
-    "minecraft:stripped_mangrove_log": {
-        output: "minecraft:charcoal"
-    },
-    "minecraft:wood": {
-        output: "minecraft:charcoal"
     },
     "minecraft:chorus_fruit": {
         output: "minecraft:popped_chorus_fruit"
@@ -275,6 +255,38 @@ export const furnaceRecipes = {
     "minecraft:sea_pickle": {
         output: "minecraft:lime_dye"
     },
+
+    // Vanilla charcoal recipes for burnable logs and wood blocks.
+    ...vanillaRecipes(burnableWoods.flatMap(wood => [
+        wood + "_log", "stripped_" + wood + "_log",
+        wood + "_wood", "stripped_" + wood + "_wood",
+    ]), "charcoal"),
+    ...vanillaRecipes(["wood"], "charcoal"),
+
+    ...vanillaRecipes([
+        "acacia_leaves", "azalea_leaves", "azalea_leaves_flowered", "birch_leaves",
+        "cherry_leaves", "dark_oak_leaves", "jungle_leaves", "mangrove_leaves",
+        "oak_leaves", "orange_poplar_leaves", "pale_oak_leaves", "red_poplar_leaves",
+        "spruce_leaves", "yellow_poplar_leaves",
+    ], "leaf_litter"),
+
+    ...Object.fromEntries(terracottaColors.map(color => [
+        "minecraft:" + color + "_terracotta",
+        { output: "minecraft:" + (color === "light_gray" ? "silver" : color) + "_glazed_terracotta" },
+    ])),
+
+    // Vanilla equipment recycling. Gold equipment IDs use the "golden" prefix.
+    ...vanillaRecipes([
+        ...metalEquipment.map(piece => "iron_" + piece),
+        "iron_horse_armor", "chainmail_boots", "chainmail_chestplate",
+        "chainmail_helmet", "chainmail_leggings",
+    ], "iron_nugget"),
+    ...vanillaRecipes([
+        ...metalEquipment.map(piece => "golden_" + piece), "golden_horse_armor",
+    ], "gold_nugget"),
+    ...vanillaRecipes([
+        ...metalEquipment.map(piece => "copper_" + piece), "copper_horse_armor",
+    ], "copper_nugget"),
 }
 
 /**
