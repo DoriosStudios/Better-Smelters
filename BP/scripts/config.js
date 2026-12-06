@@ -1,4 +1,4 @@
-import { system } from "@minecraft/server";
+import { ItemStack, system } from "@minecraft/server";
 
 export const furnaces = [
     "better_smelters:amethyst_furnace",
@@ -294,14 +294,15 @@ export const furnaceRecipes = {
  *
  * Allows UtilityCraft and other addons to dynamically add or replace furnace recipes.
  * If the item already exists in `furnaceRecipes`, it will be replaced.
- * Better Smelters only keeps the output identifier. Recipe energy cost, input
- * quantity, and output amount remain specific to UtilityCraft.
+ * Each Better Smelters operation uses one input and yields one output by
+ * default. Set betterSmeltersAmount to override its yield independently of
+ * UtilityCraft's amount.
  *
  * Expected payload format (JSON):
  * ```json
  * {
  *   "minecraft:stone": { "output": "minecraft:smooth_stone" },
- *   "minecraft:rotten_flesh": { "output": "strat:coagulated_blood" }
+ *   "minecraft:rotten_flesh": { "output": "strat:coagulated_blood", "betterSmeltersAmount": 2 }
  * }
  * ```
  */
@@ -316,7 +317,15 @@ system.afterEvents.scriptEventReceive.subscribe(({ id, message }) => {
             if (!data || typeof data !== "object" || Array.isArray(data)) continue;
             if (!data.output || typeof data.output !== "string") continue;
 
-            furnaceRecipes[inputId] = { output: data.output };
+            const amount = data.betterSmeltersAmount ?? 1;
+            const recipe = { output: data.output, amount };
+            try {
+                const output = new ItemStack(recipe.output);
+                if (!Number.isSafeInteger(amount) || amount < 1 || amount > output.maxAmount) continue;
+            } catch {
+                continue;
+            }
+            furnaceRecipes[inputId] = recipe;
         }
     } catch (err) {
         console.warn("[Better Smelters] Failed to parse furnace registration payload:", err);

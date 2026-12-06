@@ -2,6 +2,60 @@
 	"resource_pack_name": "Better Smelters",
 	"texture_name": "atlas.items",
 	"texture_data": {
+		"better_smelters_recipe_registration_idle": {
+			"textures": "textures/items/recipe_registration/idle"
+		},
+		"better_smelters_recipe_registration_0": {
+			"textures": "textures/items/recipe_registration/0"
+		},
+		"better_smelters_recipe_registration_1": {
+			"textures": "textures/items/recipe_registration/1"
+		},
+		"better_smelters_recipe_registration_2": {
+			"textures": "textures/items/recipe_registration/2"
+		},
+		"better_smelters_recipe_registration_3": {
+			"textures": "textures/items/recipe_registration/3"
+		},
+		"better_smelters_recipe_registration_4": {
+			"textures": "textures/items/recipe_registration/4"
+		},
+		"better_smelters_recipe_registration_5": {
+			"textures": "textures/items/recipe_registration/5"
+		},
+		"better_smelters_recipe_registration_6": {
+			"textures": "textures/items/recipe_registration/6"
+		},
+		"better_smelters_recipe_registration_7": {
+			"textures": "textures/items/recipe_registration/7"
+		},
+		"better_smelters_recipe_registration_8": {
+			"textures": "textures/items/recipe_registration/8"
+		},
+		"better_smelters_recipe_registration_9": {
+			"textures": "textures/items/recipe_registration/9"
+		},
+		"better_smelters_recipe_registration_10": {
+			"textures": "textures/items/recipe_registration/10"
+		},
+		"better_smelters_recipe_registration_11": {
+			"textures": "textures/items/recipe_registration/11"
+		},
+		"better_smelters_recipe_registration_12": {
+			"textures": "textures/items/recipe_registration/12"
+		},
+		"better_smelters_recipe_registration_13": {
+			"textures": "textures/items/recipe_registration/13"
+		},
+		"better_smelters_recipe_registration_14": {
+			"textures": "textures/items/recipe_registration/14"
+		},
+		"better_smelters_recipe_registration_15": {
+			"textures": "textures/items/recipe_registration/15"
+		},
+		"better_smelters_recipe_registration_rejected": {
+			"textures": "textures/items/recipe_registration/rejected"
+		},
 		"better_smelters_arrow_right_0": {
 			"textures": "textures/items/arrow_right_0"
 		},

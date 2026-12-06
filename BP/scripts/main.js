@@ -2,18 +2,25 @@ import { GameMode, ItemStack, system, world } from "@minecraft/server";
 import { baseSettings, furnaceRecipes, solidFuels, upgrades } from "./config.js";
 import * as DoriosLib from "./DoriosLib/index.js";
 import { FURNACE_ENTITY_ID, getFurnaceBlock, resetFurnaceSelection } from "./furnaceSelection.js";
+import { getRecipeRegistrationFrame, getVanillaFurnaceRecipe } from "./vanillaFurnaceProbe.js";
 
 DoriosLib.container.initialize();
 
 const FURNACE_COMPONENT_ID = "better_smelters:furnace";
 const UI_OPEN_STATE = "better_smelters:ui_open";
 const UI_VIEWERS_PROPERTY = "better_smelters:ui_viewers";
+const PROGRESS_INPUT_PROPERTY = "better_smelters:progress_input";
+const SLOT_LAYOUT_PROPERTY = "better_smelters:slot_layout";
+const SLOT_LAYOUT_VERSION = 1;
 
 const FLAME_SLOT = 0;
 const PROGRESS_SLOT = 1;
-const FUEL_SLOT = 2;
-const INPUT_SLOT = 3;
+const INPUT_SLOT = 2;
+const FUEL_SLOT = 3;
 const OUTPUT_SLOT = 4;
+const REGISTRATION_SLOT = 5;
+const REGISTRATION_ITEM_PREFIX = "better_smelters:recipe_registration_";
+const STORED_ITEM_SLOTS = [INPUT_SLOT, FUEL_SLOT, OUTPUT_SLOT, REGISTRATION_SLOT];
 
 const OPEN_TICK_INTERVAL = 2;
 const CLOSED_TICK_INTERVAL = 20;
@@ -61,18 +68,49 @@ function setBooleanState(block, stateId, value) {
   block.setPermutation(block.permutation.withState(stateId, value));
 }
 
+function reserveRegistrationSlot(inventory) {
+  if (inventory.size > REGISTRATION_SLOT && !inventory.getItem(REGISTRATION_SLOT)) {
+    inventory.setItem(REGISTRATION_SLOT, new ItemStack(`${REGISTRATION_ITEM_PREFIX}idle`));
+  }
+}
+
+function getFurnaceInventory(entity) {
+  const inventory = entity?.getComponent("minecraft:inventory")?.container;
+  if (!inventory || inventory.size <= FUEL_SLOT) return undefined;
+  if (entity.getDynamicProperty(SLOT_LAYOUT_PROPERTY) === SLOT_LAYOUT_VERSION) return inventory;
+
+  // Legacy furnaces stored fuel in slot 2 and the ingredient in slot 3.
+  // Swap whole stacks so names, lore and other item data survive the update.
+  try {
+    reserveRegistrationSlot(inventory);
+    inventory.swapItems(INPUT_SLOT, FUEL_SLOT, inventory);
+    try {
+      entity.setDynamicProperty(SLOT_LAYOUT_PROPERTY, SLOT_LAYOUT_VERSION);
+    } catch (error) {
+      inventory.swapItems(INPUT_SLOT, FUEL_SLOT, inventory);
+      throw error;
+    }
+    return inventory;
+  } catch (error) {
+    console.warn(`[Better Smelters] Failed to migrate furnace slots: ${error}`);
+    return undefined;
+  }
+}
+
 function initializeFurnaceEntity(entity, furnaceTypeId) {
   const inventory = entity.getComponent("minecraft:inventory")?.container;
   if (!inventory) return undefined;
 
+  entity.setDynamicProperty(SLOT_LAYOUT_PROPERTY, SLOT_LAYOUT_VERSION);
   entity.nameTag = getFurnaceNameTag(furnaceTypeId);
   inventory.setItem(FLAME_SLOT, new ItemStack("better_smelters:flame_0"));
   inventory.setItem(PROGRESS_SLOT, new ItemStack("better_smelters:arrow_right_0"));
+  reserveRegistrationSlot(inventory);
   entity.setDynamicProperty("better_smelters:fuelR", 0);
   entity.setDynamicProperty("better_smelters:fuelV", 0);
   entity.setDynamicProperty("better_smelters:progress", 0);
   entity.setProperty(UI_VIEWERS_PROPERTY, 0);
-  configureFurnaceContainer(entity);
+  configureFurnaceContainer(entity, inventory);
   return inventory;
 }
 
@@ -106,6 +144,9 @@ function resetFurnaceOpenState(entity) {
 }
 
 world.afterEvents.entityContainerOpened.subscribe(({ entity }) => {
+  if (entity.typeId === FURNACE_ENTITY_ID && !REGISTERED_FURNACE_CONTAINERS.has(entity.id)) {
+    configureFurnaceContainer(entity);
+  }
   updateFurnaceOpenState(entity, 1);
 });
 
@@ -115,6 +156,12 @@ world.afterEvents.entityContainerClosed.subscribe(({ entity }) => {
 
 world.afterEvents.entityRemove.subscribe(({ removedEntityId }) => {
   REGISTERED_FURNACE_CONTAINERS.delete(removedEntityId);
+});
+
+world.afterEvents.entityLoad.subscribe(({ entity }) => {
+  if (entity.typeId === FURNACE_ENTITY_ID && getFurnaceBlock(entity)) {
+    configureFurnaceContainer(entity);
+  }
 });
 
 world.afterEvents.worldLoad.subscribe(() => {
@@ -165,17 +212,9 @@ function getTickInterval(block) {
     : CLOSED_TICK_INTERVAL;
 }
 
-function getRecipeCapacity(recipe, outputItem) {
-  if (outputItem) {
-    if (outputItem.typeId !== recipe.output) return 0;
-    return Math.max(0, outputItem.maxAmount - outputItem.amount);
-  }
-
-  try {
-    return new ItemStack(recipe.output).maxAmount;
-  } catch {
-    return 0;
-  }
+function getRecipeCapacity(output, amount, outputItem) {
+  if (outputItem && !outputItem.isStackableWith(output)) return 0;
+  return Math.floor((output.maxAmount - (outputItem?.amount ?? 0)) / amount);
 }
 
 function consumeFuel(inventory) {
@@ -228,35 +267,27 @@ function processWork(inventory, settings, workBudget, fuelR, fuelV) {
   return { completedWork, fuelR, fuelV };
 }
 
-function craftAvailableItems(block, inventory, recipe, progress) {
-  const inputItem = inventory.getItem(INPUT_SLOT);
-  const outputItem = inventory.getItem(OUTPUT_SLOT);
-  if (!inputItem || progress < baseSettings.baseCost) {
-    return { crafted: 0, progress };
-  }
-
-  const capacity = getRecipeCapacity(recipe, outputItem);
-  if (capacity <= 0) return { crafted: 0, progress };
-
+function craftAvailableItems(block, inventory, { inputItem, outputItem, output, amount, inputAmount, capacity }, progress) {
+  if (progress + EPSILON < baseSettings.baseCost) return { crafted: 0, progress };
   const isNetherStar = block.typeId === NETHER_STAR_FURNACE_ID;
   const affordable = isNetherStar
-    ? inputItem.amount
-    : Math.floor(progress / baseSettings.baseCost);
-  const crafted = Math.min(inputItem.amount, capacity, affordable);
+    ? capacity
+    : Math.floor((progress + EPSILON) / baseSettings.baseCost);
+  const crafted = Math.min(capacity, affordable);
   if (crafted <= 0) return { crafted: 0, progress };
 
-  if (outputItem) {
-    outputItem.amount += crafted;
-    inventory.setItem(OUTPUT_SLOT, outputItem);
-  } else {
-    inventory.setItem(OUTPUT_SLOT, new ItemStack(recipe.output, crafted));
-  }
+  const nextOutput = outputItem?.clone() ?? output.clone();
+  nextOutput.amount = (outputItem?.amount ?? 0) + crafted * amount;
+  const consumed = crafted * inputAmount;
+  const nextInput = inputItem.amount > consumed ? inputItem.clone() : undefined;
+  if (nextInput) nextInput.amount -= consumed;
 
-  if (inputItem.amount > crafted) {
-    inputItem.amount -= crafted;
-    inventory.setItem(INPUT_SLOT, inputItem);
-  } else {
-    inventory.setItem(INPUT_SLOT, undefined);
+  inventory.setItem(OUTPUT_SLOT, nextOutput);
+  try {
+    inventory.setItem(INPUT_SLOT, nextInput);
+  } catch (error) {
+    inventory.setItem(OUTPUT_SLOT, outputItem);
+    throw error;
   }
 
   return {
@@ -278,19 +309,36 @@ function updateDisplays(inventory, progress, fuelR, fuelV) {
   inventory.setItem(PROGRESS_SLOT, new ItemStack(`better_smelters:arrow_right_${arrow}`));
 }
 
-function pauseFurnace(block, entity, inventory) {
-  entity.setDynamicProperty("better_smelters:progress", 0);
-  inventory.setItem(PROGRESS_SLOT, new ItemStack("better_smelters:arrow_right_0"));
+function pauseFurnace(block, inventory, progress = 0) {
+  const arrow = Math.min(22, Math.floor((22 * progress) / baseSettings.baseCost));
+  const arrowId = `better_smelters:arrow_right_${arrow}`;
+  if (inventory.getItem(PROGRESS_SLOT)?.typeId !== arrowId) {
+    inventory.setItem(PROGRESS_SLOT, new ItemStack(arrowId));
+  }
   setBooleanState(block, "better_smelters:on", false);
+}
+
+function updateRegistrationDisplay(block, inventory, inputId, recipe) {
+  if (inventory.size <= REGISTRATION_SLOT) return;
+  const frame = inputId && !recipe ? getRecipeRegistrationFrame(inputId) : undefined;
+  const itemId = `${REGISTRATION_ITEM_PREFIX}${frame ?? "idle"}`;
+  const current = inventory.getItem(REGISTRATION_SLOT);
+  if (current?.typeId === itemId) return;
+  // Earlier builds left this slot empty, so recover any stack that entered
+  // it through a quick move before reserving the slot for the indicator.
+  if (current && !current.typeId.startsWith(REGISTRATION_ITEM_PREFIX)) {
+    dropInventorySlots(block, inventory, [REGISTRATION_SLOT], 1.25);
+  }
+  inventory.setItem(REGISTRATION_SLOT, new ItemStack(itemId));
 }
 
 function tickFurnace(block, settings) {
   const entity = getFurnaceEntity(block);
-  const inventory = entity?.getComponent("minecraft:inventory")?.container;
-  if (!entity || !inventory) return;
+  const inventory = getFurnaceInventory(entity);
+  if (!inventory) return;
 
   const containerReady = REGISTERED_FURNACE_CONTAINERS.has(entity.id)
-    || configureFurnaceContainer(entity);
+    || configureFurnaceContainer(entity, inventory);
   if (containerReady) {
     pullItems(block, entity, FUEL_SLOT, "up");
     const automationFaces = getAutomationFaces(block);
@@ -302,25 +350,49 @@ function tickFurnace(block, settings) {
 
   const inputItem = inventory.getItem(INPUT_SLOT);
   const outputItem = inventory.getItem(OUTPUT_SLOT);
-  const recipe = furnaceRecipes[inputItem?.typeId];
-  if (!recipe || getRecipeCapacity(recipe, outputItem) <= 0) {
-    pauseFurnace(block, entity, inventory);
+  const inputId = inputItem?.typeId;
+  let progress = Number(entity.getDynamicProperty("better_smelters:progress")) || 0;
+  if (inputId !== entity.getDynamicProperty(PROGRESS_INPUT_PROPERTY)) {
+    progress = 0;
+    entity.setDynamicProperty("better_smelters:progress", 0);
+    entity.setDynamicProperty(PROGRESS_INPUT_PROPERTY, inputId);
+  }
+  const recipe = inputItem && (Object.prototype.hasOwnProperty.call(furnaceRecipes, inputId)
+    ? furnaceRecipes[inputId]
+    : getVanillaFurnaceRecipe(inputItem, block));
+  updateRegistrationDisplay(block, inventory, inputId, recipe);
+  let output = recipe?.stack;
+  if (recipe && !output) {
+    try {
+      output = new ItemStack(recipe.output);
+    } catch { /* The registered output may belong to a pack that is absent. */ }
+  }
+  const amount = recipe?.amount ?? 1;
+  const inputAmount = recipe?.inputAmount ?? 1;
+  const capacity = output
+    ? Math.min(getRecipeCapacity(output, amount, outputItem), Math.floor(inputItem.amount / inputAmount))
+    : 0;
+  if (capacity <= 0) {
+    pauseFurnace(block, inventory, progress);
     return;
   }
 
   const interval = getTickInterval(block);
   const elapsedFactor = interval / OPEN_TICK_INTERVAL;
   const speed = 2.5 * baseSettings.baseSpeed * (settings.speed ?? 1);
-  let progress = Number(entity.getDynamicProperty("better_smelters:progress")) || 0;
   let fuelR = Number(entity.getDynamicProperty("better_smelters:fuelR")) || 0;
   let fuelV = Number(entity.getDynamicProperty("better_smelters:fuelV")) || 0;
 
-  const result = processWork(inventory, settings, speed * elapsedFactor, fuelR, fuelV);
+  const maxWork = baseSettings.baseCost * capacity;
+  const nextWork = Math.max(0, maxWork - progress);
+  const result = processWork(inventory, settings, Math.min(speed * elapsedFactor, nextWork), fuelR, fuelV);
   progress += result.completedWork;
   fuelR = result.fuelR;
   fuelV = result.fuelV;
 
-  const craftResult = craftAvailableItems(block, inventory, recipe, progress);
+  const craftResult = craftAvailableItems(
+    block, inventory, { inputItem, outputItem, output, amount, inputAmount, capacity }, progress
+  );
   progress = craftResult.progress;
   const active = result.completedWork > 0 || craftResult.crafted > 0;
 
@@ -373,7 +445,8 @@ function spawnFurnaceParticles(block) {
   });
 }
 
-function configureFurnaceContainer(entity) {
+function configureFurnaceContainer(entity, inventory = getFurnaceInventory(entity)) {
+  if (!inventory) return false;
   try {
     // DoriosLib calls this schema "complex" because it is face-aware. The
     // mapping itself is fixed: Better Smelters has no configurable IO modes.
@@ -467,12 +540,13 @@ function pushOutput(block, entity, outputFace) {
   return false;
 }
 
-function dropInventorySlots(block, inventory, slots) {
+function dropInventorySlots(block, inventory, slots = STORED_ITEM_SLOTS, dropHeight = 0.25) {
   const { x, y, z } = block.location;
-  const dropLocation = { x: x + 0.5, y: y + 0.25, z: z + 0.5 };
+  const dropLocation = { x: x + 0.5, y: y + dropHeight, z: z + 0.5 };
   for (const slot of slots) {
+    if (slot >= inventory.size) continue;
     const item = inventory.getItem(slot);
-    if (!item) continue;
+    if (!item || (slot === REGISTRATION_SLOT && item.typeId.startsWith(REGISTRATION_ITEM_PREFIX))) continue;
     block.dimension.spawnItem(item, dropLocation);
     inventory.setItem(slot, undefined);
   }
@@ -483,14 +557,14 @@ function dropFurnaceContents(block) {
   const inventory = entity?.getComponent("minecraft:inventory")?.container;
   if (!entity || !inventory) return;
 
-  dropInventorySlots(block, inventory, [FUEL_SLOT, INPUT_SLOT, OUTPUT_SLOT]);
+  dropInventorySlots(block, inventory);
   try {
     entity.remove();
   } catch {}
 }
 
 function destroyOakFurnace(block, entity, inventory) {
-  dropInventorySlots(block, inventory, [FUEL_SLOT, INPUT_SLOT, OUTPUT_SLOT]);
+  dropInventorySlots(block, inventory);
   block.setType("minecraft:air");
   try {
     entity.remove();
@@ -514,7 +588,10 @@ function upgradeFurnace(block, itemStack, player) {
     vanillaInventory.moveItem(2, OUTPUT_SLOT, inventory);
   } else {
     const entity = getFurnaceEntity(block);
-    if (entity) entity.nameTag = getFurnaceNameTag(upgrade.nextF);
+    if (entity) {
+      if (!getFurnaceInventory(entity)) return;
+      entity.nameTag = getFurnaceNameTag(upgrade.nextF);
+    }
   }
 
   block.setType(upgrade.nextF);
@@ -561,7 +638,7 @@ world.afterEvents.dataDrivenEntityTrigger.subscribe(({ entity }) => {
     const block = entity.dimension.getBlock(location);
     if (!block?.isAir) return;
     const inventory = entity.getComponent("minecraft:inventory")?.container;
-    if (inventory) dropInventorySlots(block, inventory, [FUEL_SLOT, INPUT_SLOT, OUTPUT_SLOT]);
+    if (inventory) dropInventorySlots(block, inventory);
     entity.remove();
   }, 2);
 }, { entityTypes: [FURNACE_ENTITY_ID], eventTypes: ["better_smelters:check_container"] });
@@ -582,7 +659,7 @@ system.afterEvents.scriptEventReceive.subscribe(({ id, message, sourceEntity }) 
     const inventory = entity?.getComponent("minecraft:inventory")?.container;
     if (!block || !entity || !inventory) return;
 
-    dropInventorySlots(block, inventory, [FUEL_SLOT, INPUT_SLOT, OUTPUT_SLOT]);
+    dropInventorySlots(block, inventory);
     entity.remove();
     dimension.runCommand(`fill ${x} ${y} ${z} ${x} ${y} ${z} air destroy`);
   } catch (error) {
