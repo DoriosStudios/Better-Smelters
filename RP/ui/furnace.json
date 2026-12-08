@@ -32,6 +32,8 @@
                         30
                     ],
                     "collection_index": 0,
+                    "focus_enabled": false,
+                    "focus_magnet_enabled": false,
                     "size": [
                         18,
                         18
@@ -58,7 +60,9 @@
                         10,
                         22
                     ],
-                    "collection_index": 1
+                    "collection_index": 1,
+                    "focus_enabled": false,
+                    "focus_magnet_enabled": false
                 }
             },
             {
@@ -87,7 +91,7 @@
                 "recipe_registration@common.item_renderer": {
                     "anchor_from": "top_middle",
                     "anchor_to": "top_middle",
-                    "offset": [-18, 41],
+                    "offset": [-18, 5],
                     "size": [32, 32],
                     "collection_index": 5,
                     "layer": 10
