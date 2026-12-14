@@ -1,6 +1,5 @@
 {
-    "ui_defs": [
-        "ui/furnace.json",
-        "ui/floating_slot.json"
-    ]
+  "ui_defs": [
+    "ui/better_smelters.json"
+  ]
 }

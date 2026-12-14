@@ -11,8 +11,8 @@
 		"description": "v1.5.6 §6Dorios Studios",
 		"min_engine_version": [
 			1,
-			21,
-			60
+			26,
+			70
 		],
 		"uuid": "3c4d1777-6e8b-4cbe-a2fc-b8ef2e351f9d",
 		"version": [
@@ -54,7 +54,7 @@
 		},
 		{
 			"module_name": "@minecraft/server",
-			"version": "2.8.0"
+			"version": "2.12.0"
 		}
 	]
 }

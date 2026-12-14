@@ -1,12 +1,21 @@
 # Better Smelters v1.5.6
 
-This update lets Better Smelters learn recipes from the vanilla furnace, expands built-in smelting recipes, and improves Shift-click behavior in furnace inventories.
+All 11 furnaces now store their inventories and smelting progress directly in the block. This update also expands built-in recipes and lets Better Smelters learn recipes from the vanilla furnace.
+
+> [!WARNING]
+> Requires Minecraft Bedrock 26.70 or later. Back up your world and empty and remove existing Better Smelters furnaces before updating. Old furnace inventories and progress will not transfer.
 
 ## HIGHLIGHTS
 
 - Added a recipe registration indicator beside the fuel slot.
 - Improved furnace slot order so Shift-click prioritizes the ingredient slot.
 - Learned recipes use Better Smelters processing after the first successful vanilla furnace test.
+
+## BLOCKS
+
+- **Better Smelters Furnaces**
+    - Open and mine furnaces directly without sneaking to target the block.
+    - Upgrading a Better Smelters furnace preserves its items, remaining fuel, smelting progress, and facing direction.
 
 ## RECIPES
 
@@ -17,8 +26,10 @@ This update lets Better Smelters learn recipes from the vanilla furnace, expands
 
 ## UI/UX
 
+- Furnace inventory icons now show the front opening and the side of each furnace.
 - The recipe registration indicator shows progress once the vanilla furnace starts smelting and signals when the ingredient is rejected.
-- Moved the ingredient slot before the fuel slot in inventory order and added migration for the contents of existing furnaces.
+- Moved the ingredient slot before the fuel slot in inventory order.
+- Moved the furnace interface to the native block container screen for both Classic and Pocket layouts.
 - Updated Portuguese furnace and upgrade names.
 
 ## THIRD-PARTY / INTEGRATION

@@ -7,7 +7,7 @@
 	"authors": [
 		"Dorios Studios"
 	],
-	"targetVersion": "1.21.60",
+	"targetVersion": "1.26.70",
 	"description": "Better Smelters",
 	"experimentalGameplay": {
 		"creationOfCustomBiomes": false,

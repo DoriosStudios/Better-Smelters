@@ -1,5 +1,5 @@
 {
-	"format_version": "1.20.80",
+	"format_version": "1.26.70",
 	"minecraft:block": {
 		"description": {
 			"identifier": "better_smelters:diamond_furnace",
@@ -15,7 +15,6 @@
 				}
 			},
 			"states": {
-				"better_smelters:has_selection": [true, false],
 				"better_smelters:on": [
 					false,
 					true
@@ -69,18 +68,49 @@
 				]
 			},
 			"minecraft:destructible_by_mining": {
-				"seconds_to_destroy": 1
+				"base_time_to_destroy": 20
 			},
 			"minecraft:destructible_by_explosion": false,
-			"tag:minecraft:is_pickaxe_item_destructible": {},
-			"tag:better_smelters:furnace": {},
-			"tag:dorios:item": {}
+			"minecraft:tags": [
+				"minecraft:is_pickaxe_item_destructible",
+				"better_smelters:furnace",
+				"dorios:item"
+			],
+			"minecraft:block_entity": {
+				"dynamic_properties": true,
+				"container": {
+					"slot_count": 6,
+					"title": "container.better_smelters:diamond_furnace",
+					"show_ui_on_interaction": true
+				}
+			},
+			"minecraft:item_visual": {
+				"geometry": "minecraft:geometry.full_block",
+				"material_instances": {
+					"*": {
+						"texture": "better_smelters_diamond_furnace_side",
+						"render_method": "alpha_test"
+					},
+					"north": {
+						"texture": "better_smelters_diamond_furnace_front",
+						"render_method": "alpha_test"
+					},
+					"south": {
+						"texture": "better_smelters_diamond_furnace_front",
+						"render_method": "alpha_test"
+					},
+					"up": {
+						"texture": "better_smelters_diamond_furnace_up",
+						"render_method": "alpha_test"
+					},
+					"down": {
+						"texture": "better_smelters_diamond_furnace_down",
+						"render_method": "alpha_test"
+					}
+				}
+			}
 		},
 		"permutations": [
-			{
-				"condition": "!q.block_state('better_smelters:has_selection')",
-				"components": { "minecraft:selection_box": false }
-			},
 			{
 				"condition": "q.block_state('minecraft:cardinal_direction') == 'north' ",
 				"components": {

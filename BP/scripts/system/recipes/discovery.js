@@ -1,5 +1,6 @@
 import { ItemStack, system, world } from "@minecraft/server";
 
+// Probe unregistered ingredients in an isolated vanilla furnace.
 const FURNACE = "minecraft:furnace";
 const LIT_FURNACE = "minecraft:lit_furnace";
 const INPUT_SLOT = 0;
@@ -22,7 +23,7 @@ let reserved = [];
 let active;
 let nextCleanup = 0;
 
-export const REGISTRATION_STEPS = 16;
+const REGISTRATION_STEPS = 16;
 
 function isSourceChunk(request, block) {
   const { x, z } = block.location;
@@ -174,57 +175,59 @@ function pollProbe() {
   }
 }
 
-world.beforeEvents.playerInteractWithBlock.subscribe(event => {
-  if (reserved.some(spot => sameSpot(spot, event.block))) event.cancel = true;
-});
+export function initializeRecipeProbe() {
+  world.beforeEvents.playerInteractWithBlock.subscribe(event => {
+    if (reserved.some(spot => sameSpot(spot, event.block))) event.cancel = true;
+  });
 
-world.beforeEvents.playerBreakBlock.subscribe(event => {
-  if (reserved.some(spot => sameSpot(spot, event.block))) event.cancel = true;
-});
+  world.beforeEvents.playerBreakBlock.subscribe(event => {
+    if (reserved.some(spot => sameSpot(spot, event.block))) event.cancel = true;
+  });
 
-world.beforeEvents.explosion.subscribe(event => {
-  if (reserved.length === 0) return;
-  const blocks = event.getImpactedBlocks();
-  const unreserved = blocks.filter(block => !reserved.some(spot => sameSpot(spot, block)));
-  if (unreserved.length !== blocks.length) event.setImpactedBlocks(unreserved);
-});
+  world.beforeEvents.explosion.subscribe(event => {
+    if (reserved.length === 0) return;
+    const blocks = event.getImpactedBlocks();
+    const unreserved = blocks.filter(block => !reserved.some(spot => sameSpot(spot, block)));
+    if (unreserved.length !== blocks.length) event.setImpactedBlocks(unreserved);
+  });
 
-world.afterEvents.worldLoad.subscribe(() => {
-  const saved = world.getDynamicProperty(PROBES_PROPERTY);
-  if (typeof saved === "string") {
-    try {
-      const spots = JSON.parse(saved);
-      if (Array.isArray(spots)) reserved = spots;
-    } catch (error) {
-      console.warn(`[Better Smelters] Recipe probe cleanup could not read its saved locations: ${error}`);
-    }
-  }
-
-  system.runInterval(() => {
-    if (reserved.length && system.currentTick >= nextCleanup) {
-      nextCleanup = system.currentTick + 40;
-      const remaining = reserved.filter(spot => spot === active?.spot || !cleanUp(spot));
-      if (remaining.length !== reserved.length) rememberReservations(remaining);
-    }
-    if (active) {
+  world.afterEvents.worldLoad.subscribe(() => {
+    const saved = world.getDynamicProperty(PROBES_PROPERTY);
+    if (typeof saved === "string") {
       try {
-        pollProbe();
-      } catch {
-        finishProbe();
-      }
-      return;
-    }
-    if (!queue.size || reserved.length >= MAX_PENDING_CLEANUP) return;
-    const [id, request] = queue.entries().next().value;
-    queue.delete(id);
-    if (system.currentTick - request.lastSourceTick > 40) return;
-    try {
-      active = startProbe(id, request);
-    } catch (error) {
-      if (!(error instanceof Error && error.name.includes("Chunk"))) {
-        console.warn(`[Better Smelters] Recipe probe could not start: ${error}`);
+        const spots = JSON.parse(saved);
+        if (Array.isArray(spots)) reserved = spots;
+      } catch (error) {
+        console.warn(`[Better Smelters] Recipe probe cleanup could not read its saved locations: ${error}`);
       }
     }
-    if (!active) cache.set(id, { retryAfter: system.currentTick + UNAVAILABLE_TICKS });
-  }, POLL_TICKS);
-});
+
+    system.runInterval(() => {
+      if (reserved.length && system.currentTick >= nextCleanup) {
+        nextCleanup = system.currentTick + 40;
+        const remaining = reserved.filter(spot => spot === active?.spot || !cleanUp(spot));
+        if (remaining.length !== reserved.length) rememberReservations(remaining);
+      }
+      if (active) {
+        try {
+          pollProbe();
+        } catch {
+          finishProbe();
+        }
+        return;
+      }
+      if (!queue.size || reserved.length >= MAX_PENDING_CLEANUP) return;
+      const [id, request] = queue.entries().next().value;
+      queue.delete(id);
+      if (system.currentTick - request.lastSourceTick > 40) return;
+      try {
+        active = startProbe(id, request);
+      } catch (error) {
+        if (!(error instanceof Error && error.name.includes("Chunk"))) {
+          console.warn(`[Better Smelters] Recipe probe could not start: ${error}`);
+        }
+      }
+      if (!active) cache.set(id, { retryAfter: system.currentTick + UNAVAILABLE_TICKS });
+    }, POLL_TICKS);
+  });
+}

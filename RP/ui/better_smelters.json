@@ -1,0 +1,133 @@
+{
+  "namespace": "better_smelters",
+
+  "icon@common.item_renderer": {
+    "anchor_from": "top_middle",
+    "anchor_to": "top_middle",
+    "layer": 7
+  },
+
+  "slot@common.container_item": {
+    "anchor_from": "top_middle",
+    "anchor_to": "top_middle",
+    "$item_collection_name": "container_items"
+  },
+
+  "furnace_slots": {
+    "type": "collection_panel",
+    "collection_name": "container_items",
+    "$item_collection_name": "container_items",
+    "size": [ 116, 72 ],
+    "controls": [
+      {
+        "flame@better_smelters.icon": {
+          "collection_index": 0,
+          "offset": [ -28, 31 ],
+          "size": [ 16, 16 ]
+        }
+      },
+      {
+        "progress@better_smelters.icon": {
+          "collection_index": 1,
+          "offset": [ 0, 23 ],
+          "size": [ 32, 32 ]
+        }
+      },
+      {
+        "ingredient@better_smelters.slot": {
+          "collection_index": 2,
+          "offset": [ -28, 12 ]
+        }
+      },
+      {
+        "fuel@better_smelters.slot": {
+          "collection_index": 3,
+          "offset": [ -28, 48 ]
+        }
+      },
+      {
+        "output@better_smelters.slot": {
+          "collection_index": 4,
+          "offset": [ 30, 26 ],
+          "size": [ 26, 26 ],
+          "$cell_image_size": [ 26, 26 ]
+        }
+      },
+      {
+        "registration@better_smelters.icon": {
+          "collection_index": 5,
+          "offset": [ -28, 5 ],
+          "size": [ 32, 32 ],
+          "layer": 10
+        }
+      }
+    ]
+  },
+
+  "desktop_panel": {
+    "type": "panel",
+    "controls": [
+      { "helpers@common.container_gamepad_helpers": {} },
+      { "details@common.selected_item_details_factory": {} },
+      { "lock@common.item_lock_notification_factory": {} },
+      {
+        "root_panel@common.root_panel": {
+          "size": [ 176, 166 ],
+          "layer": 1,
+          "controls": [
+            { "common_panel@common.common_panel": {} },
+            {
+              "container_panel": {
+                "type": "panel",
+                "layer": 5,
+                "controls": [
+                  { "title@data_driven_container.container_label": { "offset": [ 7, 8 ] } },
+                  { "slots@better_smelters.furnace_slots": { "offset": [ 0, -40 ] } },
+                  { "inventory@common.inventory_panel_bottom_half_with_label": {} },
+                  { "hotbar_grid@common.hotbar_grid_template": {} },
+                  { "hold@common.inventory_take_progress_icon_button": {} },
+                  { "flying_item_renderer@common.flying_item_renderer": { "layer": 15 } }
+                ]
+              }
+            },
+            { "selected@common.inventory_selected_icon_button": {} },
+            { "cursor@common.gamepad_cursor_button": {} }
+          ]
+        }
+      }
+    ]
+  },
+
+  "pocket_panel": {
+    "type": "panel",
+    "controls": [
+      { "helpers@common.container_gamepad_helpers": { "layer": 3 } },
+      { "header@data_driven_container.pocket_header_area": { "layer": 2 } },
+      { "background@data_driven_container.pocket_background_panel": { "layer": 0 } },
+      {
+        "inventory@data_driven_container.pocket_half_screen": {
+          "$container_size": 36,
+          "$pane_collection": "combined_hotbar_and_inventory_items"
+        }
+      },
+      {
+        "container": {
+          "type": "panel",
+          "anchor_from": "top_middle",
+          "anchor_to": "top_left",
+          "size": [ "50%", "100%-27px" ],
+          "offset": [ 0, 27 ],
+          "controls": [
+            { "slots@better_smelters.furnace_slots": {} }
+          ]
+        }
+      },
+      { "details@common.selected_item_details_factory": {} },
+      { "lock@common.item_lock_notification_factory": { "$offset": [ 0, "85%" ] } },
+      { "cursor@common.gamepad_cursor_button": {} },
+      { "selected@common.inventory_selected_icon_button": {} },
+      { "hold@common.inventory_take_progress_icon_button": {} },
+      { "flying_item_renderer@common.flying_item_renderer": { "layer": 12 } }
+    ]
+  }
+}
