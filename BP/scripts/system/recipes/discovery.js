@@ -1,233 +1,235 @@
 import { ItemStack, system, world } from "@minecraft/server";
 
-// Probe unregistered ingredients in an isolated vanilla furnace.
-const FURNACE = "minecraft:furnace";
-const LIT_FURNACE = "minecraft:lit_furnace";
-const INPUT_SLOT = 0;
-const FUEL_SLOT = 1;
-const OUTPUT_SLOT = 2;
-const IGNITION_GRACE_TICKS = 20;
-const VANILLA_SMELT_TICKS = 200;
-const MAX_SMELT_TICKS = VANILLA_SMELT_TICKS + 60;
-const POLL_TICKS = 5;
-const UNAVAILABLE_TICKS = 60;
-const MISS_TICKS = 6000;
-const REJECTION_DISPLAY_TICKS = 24;
+const IGNITION = 20;
+const SMELT = 200;
+const RETRY = 60;
 const MAX_QUEUE = 64;
-const MAX_PENDING_CLEANUP = 16;
-const PROBES_PROPERTY = "better_smelters:recipe_probe_blocks";
+const MAX_CACHE = 256;
+const JOURNAL = "better_smelters:recipe_probe";
+const CLEANUP_AREA = "better_smelters:probe_cleanup";
 const NEIGHBORS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
-const queue = new Map();
-const cache = new Map();
-let reserved = [];
+
+const learned = new Map();
+const rejected = new Map();
+const pending = new Map();
 let active;
-let nextCleanup = 0;
+let site;
+let busy = false;
+let retryCleanupAt = 0;
 
-const REGISTRATION_STEPS = 16;
-
-function isSourceChunk(request, block) {
-  const { x, z } = block.location;
-  return request.dimensionId === block.dimension.id &&
-    Math.floor(request.origin.x / 16) === Math.floor(x / 16) &&
-    Math.floor(request.origin.z / 16) === Math.floor(z / 16);
+function remember(map, id, value) {
+  if (map.size >= MAX_CACHE) map.delete(map.keys().next().value);
+  map.set(id, value);
 }
 
 export function getVanillaFurnaceRecipe(item, block) {
   const id = item.typeId;
-  const cached = cache.get(id);
-  if (cached?.recipe || cached?.retryAfter > system.currentTick) return cached.recipe;
+  const recipe = learned.get(id);
+  if (recipe) return recipe;
+  const now = system.currentTick;
+  const miss = rejected.get(id);
+  if (miss?.retryAt > now || now < retryCleanupAt) return;
+  if (miss) rejected.delete(id);
+
   if (active?.id === id) {
-    if (isSourceChunk(active, block)) active.lastSourceTick = system.currentTick;
+    if (!active.ignited && site && block.dimension.id === site.dimensionId &&
+        (block.x >> 4) === (site.x >> 4) && (block.z >> 4) === (site.z >> 4)) {
+      active.sourceTick = now;
+    }
     return;
   }
-  if (queue.has(id) || queue.size < MAX_QUEUE) {
-    queue.set(id, { dimensionId: block.dimension.id, origin: block.location, lastSourceTick: system.currentTick });
+  const request = pending.get(id);
+  if (request) {
+    request.block = block;
+    request.lastTick = now;
+  } else if (pending.size < MAX_QUEUE) {
+    pending.set(id, { id, block, lastTick: now });
+    schedule();
   }
 }
 
 export function getRecipeRegistrationFrame(id) {
   if (active?.id === id) {
-    if (active.litAt === undefined) return 0;
-    const elapsed = system.currentTick - active.litAt;
-    const maxFrame = REGISTRATION_STEPS - 1;
-    const frame = Math.floor(elapsed * maxFrame / VANILLA_SMELT_TICKS);
-    return Math.max(1, Math.min(maxFrame, frame));
+    if (!active.ignited) return 0;
+    return Math.min(15, Math.floor((system.currentTick - active.start) * 15 / SMELT));
   }
-  if (queue.has(id)) return 0;
-  if (cache.get(id)?.rejectedUntil > system.currentTick) return "rejected";
+  if (pending.has(id)) return 0;
+  if (rejected.get(id)?.flashUntil > system.currentTick) return "rejected";
 }
 
-function rememberReservations(spots) {
-  world.setDynamicProperty(PROBES_PROPERTY, spots.length ? JSON.stringify(spots) : undefined);
-  reserved = spots;
-}
-
-function sameSpot(spot, block) {
-  const { x, y, z } = block.location;
-  return spot.dimensionId === block.dimension.id && spot.x === x && spot.y === y && spot.z === z;
-}
-
-function isFurnace(block) {
-  return block.typeId === FURNACE || block.typeId === LIT_FURNACE;
-}
-
-function getInventory(block) {
-  return block.getComponent("minecraft:inventory")?.container;
-}
-
-function openSite(dimension, spot) {
-  return dimension.getBlock(spot)?.isAir && NEIGHBORS.every(([dx, dy, dz]) =>
-    dimension.getBlock({ x: spot.x + dx, y: spot.y + dy, z: spot.z + dz })?.isAir
-  );
-}
-
-function findSite(dimension, origin) {
-  const chunkX = Math.floor(origin.x / 16) * 16;
-  const chunkZ = Math.floor(origin.z / 16) * 16;
+function findSite(block) {
+  const { dimension, location } = block;
   const { min, max } = dimension.heightRange;
-  // The source chunk already ticks the machine. Look for isolated air near
-  // its ceiling without replacing terrain, containers or player builds.
+  const left = Math.floor(location.x / 16) * 16;
+  const top = Math.floor(location.z / 16) * 16;
+  // Stay inside the source chunk. Never replace terrain or touch adjacent builds.
   for (let y = max - 4; y > Math.max(min + 1, max - 72); y -= 4) {
-    for (const [dx, dz] of [[8, 8], [4, 4], [12, 12]]) {
-      const spot = { dimensionId: dimension.id, x: chunkX + dx, y, z: chunkZ + dz };
-      if (reserved.some(saved => saved.dimensionId === spot.dimensionId &&
-        saved.x === spot.x && saved.y === y && saved.z === spot.z)) continue;
-      if (openSite(dimension, spot) && !dimension.getPlayers({ location: spot, maxDistance: 16 }).length) {
-        return spot;
-      }
+    for (const offset of [8, 4, 12]) {
+      const x = left + offset, z = top + offset;
+      const candidate = dimension.getBlock({ x, y, z });
+      if (candidate?.isAir && NEIGHBORS.every(([dx, dy, dz]) =>
+        dimension.getBlock({ x: x + dx, y: y + dy, z: z + dz })?.isAir
+      ) && !dimension.getPlayers({ location: candidate.location, maxDistance: 16 }).length) return candidate;
     }
   }
 }
 
-function cleanUp(spot) {
+// One named coal remains after ignition, even when the entire sample is consumed.
+function ownedInventory(block) {
+  if (block.typeId !== "minecraft:furnace" && block.typeId !== "minecraft:lit_furnace") return;
+  const inventory = block.getComponent("minecraft:inventory")?.container;
+  const fuel = inventory?.getItem(1);
+  if (fuel?.typeId === "minecraft:coal" && fuel.nameTag === site.token) return inventory;
+}
+
+async function cleanUp() {
+  const areas = world.tickingAreaManager;
+  const dimension = world.getDimension(site.dimensionId);
+  const unloaded = !dimension.isChunkLoaded(site);
   try {
-    const block = world.getDimension(spot.dimensionId).getBlock(spot);
-    if (!block) return false;
-    if (!isFurnace(block)) return true;
-    const inventory = getInventory(block);
-    if (inventory) inventory.clearAll();
-    block.setType("minecraft:air");
-    return true;
-  } catch {
-    // An unloaded chunk remains in the journal and is retried when available.
-    return false;
+    // Only load a chunk if it disappeared during a test or the world restarted.
+    if (unloaded) {
+      await areas.createTickingArea(CLEANUP_AREA, { dimension, from: site, to: site });
+    }
+    const block = dimension.getBlock(site);
+    if (!block) throw new Error("Probe location unavailable");
+    const inventory = ownedInventory(block);
+    if (inventory) {
+      inventory.clearAll();
+      block.setType("minecraft:air");
+    }
+    world.setDynamicProperty(JOURNAL, undefined);
+    site = undefined;
+  } finally {
+    if (unloaded && areas.hasTickingArea(CLEANUP_AREA)) areas.removeTickingArea(CLEANUP_AREA);
   }
 }
 
-function startProbe(id, request) {
-  const dimension = world.getDimension(request.dimensionId);
-  const spot = findSite(dimension, request.origin);
-  if (!spot) return;
-  rememberReservations([...reserved, spot]);
-  const block = dimension.getBlock(spot);
-  block.setType(FURNACE);
-  const inventory = getInventory(block);
-  if (!inventory || inventory.size !== 3) throw new Error("Vanilla furnace inventory is unavailable");
+const wait = ticks => new Promise(resolve => system.runTimeout(resolve, ticks));
+
+async function discover(request) {
+  const { id, block } = request;
+  const target = findSite(block);
+  if (!target) return;
   const sample = new ItemStack(id);
   sample.amount = sample.maxAmount;
-  inventory.setItem(INPUT_SLOT, sample);
-  inventory.setItem(FUEL_SLOT, new ItemStack("minecraft:coal"));
-  return { ...request, id, spot, started: system.currentTick, inputAmount: sample.amount };
+  const fuel = new ItemStack("minecraft:coal", 2);
+  fuel.nameTag = "bs_probe_" + Math.random().toString(36).slice(2);
+  const spot = { ...target.location, dimensionId: target.dimension.id, token: fuel.nameTag };
+  world.setDynamicProperty(JOURNAL, JSON.stringify(spot));
+  site = spot;
+  target.setType("minecraft:furnace");
+  let inventory;
+  try {
+    inventory = target.getComponent("minecraft:inventory")?.container;
+    inventory.setItem(1, fuel);
+    inventory.setItem(0, sample);
+  } catch (error) {
+    // Placement and initialization are synchronous. Only our own items can be here.
+    inventory?.clearAll();
+    target.setType("minecraft:air");
+    throw error;
+  }
+
+  request.start = system.currentTick;
+  await wait(IGNITION);
+  const current = ownedInventory(target);
+  if (!current) return;
+  if (target.typeId !== "minecraft:lit_furnace") {
+    // An unloaded or paused source is not evidence of an invalid recipe.
+    const input = current.getItem(0);
+    if (request.sourceTick > request.start && current.getItem(1)?.amount === 2 &&
+        input?.typeId === id && input.amount === sample.amount && !current.getItem(2)) {
+      remember(rejected, id, { retryAt: system.currentTick + 6000, flashUntil: system.currentTick + 24 });
+    }
+    return;
+  }
+
+  request.ignited = true;
+  for (const delay of [SMELT - IGNITION + 1, RETRY]) {
+    await wait(delay);
+    const result = ownedInventory(target);
+    if (!result || result.getItem(1)?.amount !== 1) return;
+    const output = result.getItem(2);
+    if (!output) continue;
+    const input = result.getItem(0);
+    const consumed = sample.amount - (input?.amount ?? 0);
+    if (consumed > 0 && (!input || input.typeId === id)) {
+      remember(learned, id, { stack: output, amount: output.amount, inputAmount: consumed });
+    }
+    return;
+  }
 }
 
-function finishProbe(recipe, rejected = false) {
-  const { id, spot } = active;
-  active = undefined;
-  const now = system.currentTick;
-  cache.set(id, recipe ? { recipe } : {
-    retryAfter: now + (rejected ? MISS_TICKS : UNAVAILABLE_TICKS),
-    rejectedUntil: rejected ? now + REJECTION_DISPLAY_TICKS : undefined,
-  });
-  if (cleanUp(spot)) rememberReservations(reserved.filter(saved => saved !== spot));
+function schedule() {
+  if (busy) return;
+  busy = true;
+  system.runTimeout(runNext, 1);
 }
 
-function pollProbe() {
-  const { spot, id, started, inputAmount } = active;
-  const block = world.getDimension(spot.dimensionId).getBlock(spot);
-  if (!block || !isFurnace(block)) {
-    finishProbe();
-    return;
+async function runNext() {
+  try {
+    if (site) await cleanUp();
+    for (const [id, request] of pending) {
+      pending.delete(id);
+      if (system.currentTick - request.lastTick > 40 || !request.block.isValid) continue;
+      active = request;
+      try {
+        await discover(request);
+      } finally {
+        if (!learned.has(id) && !rejected.has(id)) {
+          remember(rejected, id, { retryAt: system.currentTick + RETRY });
+        }
+        active = undefined;
+        if (site) await cleanUp();
+      }
+      break;
+    }
+  } catch (error) {
+    if (site) {
+      retryCleanupAt = system.currentTick + RETRY;
+      pending.clear();
+    }
+    if (!error.name?.includes("Chunk")) console.warn(`[Better Smelters] Recipe probe: ${error}`);
+  } finally {
+    busy = false;
+    if (pending.size) schedule();
   }
-  const inventory = getInventory(block);
-  if (!inventory) {
-    finishProbe();
-    return;
-  }
-  const output = inventory.getItem(OUTPUT_SLOT);
-  const input = inventory.getItem(INPUT_SLOT);
-  const consumed = inputAmount - (input?.amount ?? 0);
-  if (output && consumed > 0 && (!input || input.typeId === id)) {
-    finishProbe({ stack: output, amount: output.amount, inputAmount: consumed });
-    return;
-  }
+}
 
-  const fuel = inventory.getItem(FUEL_SLOT);
-  const now = system.currentTick;
-  if (block.typeId === LIT_FURNACE || !fuel) active.litAt ??= now;
-  if (active.litAt === undefined && now - started >= IGNITION_GRACE_TICKS &&
-      active.lastSourceTick > started && now - active.lastSourceTick <= IGNITION_GRACE_TICKS &&
-      input?.typeId === id && consumed === 0 && fuel?.typeId === "minecraft:coal") {
-    // The machine in the same chunk has continued to tick, but the vanilla
-    // furnace never ignited or accepted its fuel.
-    finishProbe(undefined, true);
-  } else if (now - (active.litAt ?? started) >= MAX_SMELT_TICKS) {
-    finishProbe();
-  }
+function protectedBlock(block) {
+  return site && block.x === site.x && block.y === site.y && block.z === site.z &&
+    block.dimension.id === site.dimensionId && !!ownedInventory(block);
 }
 
 export function initializeRecipeProbe() {
-  world.beforeEvents.playerInteractWithBlock.subscribe(event => {
-    if (reserved.some(spot => sameSpot(spot, event.block))) event.cancel = true;
-  });
-
-  world.beforeEvents.playerBreakBlock.subscribe(event => {
-    if (reserved.some(spot => sameSpot(spot, event.block))) event.cancel = true;
-  });
-
+  const protect = event => {
+    if (site && protectedBlock(event.block)) event.cancel = true;
+  };
+  world.beforeEvents.playerInteractWithBlock.subscribe(protect);
+  world.beforeEvents.playerBreakBlock.subscribe(protect);
   world.beforeEvents.explosion.subscribe(event => {
-    if (reserved.length === 0) return;
+    if (!site) return;
     const blocks = event.getImpactedBlocks();
-    const unreserved = blocks.filter(block => !reserved.some(spot => sameSpot(spot, block)));
-    if (unreserved.length !== blocks.length) event.setImpactedBlocks(unreserved);
+    const remaining = blocks.filter(block => !protectedBlock(block));
+    if (remaining.length !== blocks.length) event.setImpactedBlocks(remaining);
   });
 
   world.afterEvents.worldLoad.subscribe(() => {
-    const saved = world.getDynamicProperty(PROBES_PROPERTY);
-    if (typeof saved === "string") {
-      try {
-        const spots = JSON.parse(saved);
-        if (Array.isArray(spots)) reserved = spots;
-      } catch (error) {
-        console.warn(`[Better Smelters] Recipe probe cleanup could not read its saved locations: ${error}`);
-      }
-    }
-
-    system.runInterval(() => {
-      if (reserved.length && system.currentTick >= nextCleanup) {
-        nextCleanup = system.currentTick + 40;
-        const remaining = reserved.filter(spot => spot === active?.spot || !cleanUp(spot));
-        if (remaining.length !== reserved.length) rememberReservations(remaining);
-      }
-      if (active) {
-        try {
-          pollProbe();
-        } catch {
-          finishProbe();
-        }
+    const saved = world.getDynamicProperty(JOURNAL);
+    if (!saved) return;
+    try {
+      const spot = JSON.parse(saved);
+      const { min, max } = world.getDimension(spot.dimensionId).heightRange;
+      if (typeof spot.dimensionId === "string" && [spot.x, spot.y, spot.z].every(Number.isSafeInteger) &&
+          spot.y >= min && spot.y < max &&
+          Math.abs(spot.x) < 30000000 && Math.abs(spot.z) < 30000000 &&
+          /^bs_probe_[a-z0-9]+$/.test(spot.token)) {
+        site = spot;
+        schedule();
         return;
       }
-      if (!queue.size || reserved.length >= MAX_PENDING_CLEANUP) return;
-      const [id, request] = queue.entries().next().value;
-      queue.delete(id);
-      if (system.currentTick - request.lastSourceTick > 40) return;
-      try {
-        active = startProbe(id, request);
-      } catch (error) {
-        if (!(error instanceof Error && error.name.includes("Chunk"))) {
-          console.warn(`[Better Smelters] Recipe probe could not start: ${error}`);
-        }
-      }
-      if (!active) cache.set(id, { retryAfter: system.currentTick + UNAVAILABLE_TICKS });
-    }, POLL_TICKS);
+    } catch { /* Discard malformed locations without changing any blocks. */ }
+    world.setDynamicProperty(JOURNAL, undefined);
   });
 }

@@ -83,29 +83,27 @@ export class Furnace {
     }
 
     const inputItem = inventory.getItem(INPUT_SLOT);
-    const outputItem = inventory.getItem(OUTPUT_SLOT);
     const inputId = inputItem?.typeId;
-    let progress = Number(properties.get("better_smelters:progress")) || 0;
+    const previousProgress = Number(properties.get("better_smelters:progress")) || 0;
+    let progress = previousProgress;
     if (inputId !== properties.get(PROGRESS_INPUT_PROPERTY)) {
       progress = 0;
-      properties.set("better_smelters:progress", 0);
       properties.set(PROGRESS_INPUT_PROPERTY, inputId);
     }
     const recipe = getRecipe(inputItem, block);
     updateRegistrationDisplay(block, inventory, inputId, recipe);
-    let output = recipe?.stack;
-    if (recipe && !output) {
-      try {
-        output = new ItemStack(recipe.output);
-      } catch { /* The registered output may belong to a pack that is absent. */ }
-    }
+    const output = recipe?.stack;
+    const outputItem = output && inventory.getItem(OUTPUT_SLOT);
     const amount = recipe?.amount ?? 1;
     const inputAmount = recipe?.inputAmount ?? 1;
     const capacity = output
       ? Math.min(getRecipeCapacity(output, amount, outputItem), Math.floor(inputItem.amount / inputAmount))
       : 0;
+    const previousFuel = Number(properties.get("better_smelters:fuelR")) || 0;
+    const previousValue = Number(properties.get("better_smelters:fuelV")) || 0;
     if (capacity <= 0) {
-      this.refreshDisplay();
+      if (progress !== previousProgress) properties.set("better_smelters:progress", progress);
+      updateDisplays(block, inventory, progress, previousFuel, previousValue);
       setBooleanState(block, "better_smelters:on", false);
       return;
     }
@@ -113,15 +111,12 @@ export class Furnace {
     const interval = this.tickInterval;
     const elapsedFactor = interval / OPEN_TICK_INTERVAL;
     const speed = 2.5 * baseSettings.baseSpeed * (settings.speed ?? 1);
-    let fuelR = Number(properties.get("better_smelters:fuelR")) || 0;
-    let fuelV = Number(properties.get("better_smelters:fuelV")) || 0;
 
     const maxWork = baseSettings.baseCost * capacity;
     const nextWork = Math.max(0, maxWork - progress);
-    const result = processWork(inventory, settings, Math.min(speed * elapsedFactor, nextWork), fuelR, fuelV);
+    const result = processWork(inventory, settings, Math.min(speed * elapsedFactor, nextWork), previousFuel, previousValue);
     progress += result.completedWork;
-    fuelR = result.fuelR;
-    fuelV = result.fuelV;
+    const { fuelR, fuelV } = result;
 
     const craftResult = craftAvailableItems(
       block, inventory, { inputItem, outputItem, output, amount, inputAmount, capacity }, progress
@@ -129,9 +124,9 @@ export class Furnace {
     progress = craftResult.progress;
     const active = result.completedWork > 0 || craftResult.crafted > 0;
 
-    properties.set("better_smelters:fuelR", fuelR);
-    properties.set("better_smelters:fuelV", fuelV);
-    properties.set("better_smelters:progress", progress);
+    if (fuelR !== previousFuel) properties.set("better_smelters:fuelR", fuelR);
+    if (fuelV !== previousValue) properties.set("better_smelters:fuelV", fuelV);
+    if (progress !== previousProgress) properties.set("better_smelters:progress", progress);
     updateDisplays(block, inventory, progress, fuelR, fuelV);
     setBooleanState(block, "better_smelters:on", active);
 

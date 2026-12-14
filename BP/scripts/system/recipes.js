@@ -12,7 +12,14 @@ export function getRecipe(item, block) {
   const id = item.typeId;
   const registered = registeredRecipes.get(id);
   if (registered) return registered;
-  if (Object.prototype.hasOwnProperty.call(builtInRecipes, id)) return builtInRecipes[id];
+  if (Object.prototype.hasOwnProperty.call(builtInRecipes, id)) {
+    const recipe = builtInRecipes[id];
+    // Crafting clones this template before changing the stack size.
+    try {
+      recipe.stack ??= new ItemStack(recipe.output);
+      return recipe;
+    } catch { return; }
+  }
   return getVanillaFurnaceRecipe(item, block);
 }
 
@@ -26,14 +33,13 @@ export function registerRecipes(message) {
       if (!data.output || typeof data.output !== "string") continue;
 
       const amount = data.betterSmeltersAmount ?? 1;
-      const recipe = { output: data.output, amount };
       try {
-        const output = new ItemStack(recipe.output);
+        const output = new ItemStack(data.output);
         if (!Number.isSafeInteger(amount) || amount < 1 || amount > output.maxAmount) continue;
+        registeredRecipes.set(inputId, { stack: output, amount });
       } catch {
         continue;
       }
-      registeredRecipes.set(inputId, recipe);
     }
   } catch (err) {
     console.warn("[Better Smelters] Failed to parse furnace registration payload:", err);

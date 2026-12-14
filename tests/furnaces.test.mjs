@@ -61,7 +61,11 @@ class Permutation {
 
 function fixture(typeId = iron) {
   const world = { beforeEvents: events(), afterEvents: events() };
-  const system = { beforeEvents: events(), afterEvents: events(), run: fn => fn() };
+  const timers = [];
+  const system = {
+    beforeEvents: events(), afterEvents: events(), run: fn => fn(), currentTick: 0,
+    runTimeout(fn, delay) { timers.push({ fn, delay }); },
+  };
   const server = {
     world, system, ItemStack, GameMode: { Survival: "survival" }, ItemLockMode: { slot: "slot" },
     BlockPermutation: { resolve: (type, states) => new Permutation(type, states) },
@@ -94,7 +98,7 @@ function fixture(typeId = iron) {
     },
   };
   const block = {
-    location: { x: 0, y: 20, z: 0 }, dimension, center() { return this.location; },
+    location: { x: 0, y: 20, z: 0 }, x: 0, y: 20, z: 0, isValid: true, dimension, center() { return this.location; },
     above() {}, north() {}, south() {}, west() {}, east() {},
     get typeId() { return this.permutation?.typeId; },
     getComponent(name) {
@@ -129,7 +133,7 @@ function fixture(typeId = iron) {
     assert.equal(event.cancel, true);
     return bag.getItem(1).amount;
   }
-  return { block, world, tick, drops, upgrade, messages };
+  return { block, world, tick, drops, upgrade, messages, system, timers };
 }
 
 test("block tags use the native array and preserve each furnace's mining tool", () => {
@@ -287,4 +291,157 @@ test("adjacent automation isolates display, fuel, ingredient and output slots", 
   assert.equal(destination.inventory.getItem(2).typeId, "minecraft:iron_ingot");
   assert.equal(destination.inventory.getItem(3), undefined);
   assert.equal(destination.inventory.getItem(0).typeId, "better_smelters:flame_0");
+});
+
+function probeFixture(saved) {
+  const f = fixture();
+  const { world, timers, system, block } = f;
+  const dimension = block.dimension;
+  const pos = { x: 8, y: 316, z: 8 };
+  const probe = {
+    ...pos, location: pos, dimension, typeId: "minecraft:air", inventory: new Inventory(3),
+    get isAir() { return this.typeId === "minecraft:air"; },
+    getComponent() { return { container: this.inventory }; },
+    setType(id) { this.typeId = id; },
+  };
+  dimension.getBlock = p => p.x === pos.x && p.y === pos.y && p.z === pos.z ? probe : { isAir: true };
+  dimension.heightRange = { min: -64, max: 320 };
+  dimension.getPlayers = () => [];
+  world.getDimension = () => dimension;
+  world.getDynamicProperty = () => saved;
+  world.setDynamicProperty = (_, value) => { saved = value; };
+  world.afterEvents.worldLoad.fire({});
+  async function advance(expected) {
+    assert.equal(timers.length, 1);
+    const { fn, delay } = timers.shift();
+    assert.equal(delay, expected);
+    system.currentTick += delay;
+    fn();
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  return { ...f, probe, advance, saved: () => saved };
+}
+
+test("discovery sleeps when idle, deduplicates requests and learns the actual yield", async () => {
+  const { tick, block, probe, advance, timers, saved, world } = probeFixture();
+  tick();
+  assert.equal(timers.length, 0);
+  block.inventory.setItem(2, new ItemStack("example:ore", 4));
+  block.inventory.setItem(3, new ItemStack("minecraft:coal"));
+  for (let i = 0; i < 100; i++) tick();
+  await advance(1);
+  const fuel = probe.inventory.getItem(1);
+  assert.equal(fuel.nameTag, JSON.parse(saved()).token);
+  const event = { block: probe };
+  world.beforeEvents.playerBreakBlock.fire(event);
+  assert.equal(event.cancel, true);
+  let impacted = [block, probe];
+  world.beforeEvents.explosion.fire({
+    getImpactedBlocks: () => impacted, setImpactedBlocks: blocks => { impacted = blocks; },
+  });
+  assert.deepEqual(impacted, [block]);
+  fuel.amount--;
+  probe.inventory.setItem(1, fuel);
+  probe.typeId = "minecraft:lit_furnace";
+  await advance(20);
+  tick();
+  assert.equal(block.inventory.getItem(5).typeId, "better_smelters:recipe_registration_1");
+  await advance(181);
+  probe.inventory.setItem(0, new ItemStack("example:ore", 62));
+  probe.inventory.setItem(2, new ItemStack("example:ingot", 3));
+  await advance(60);
+  assert(probe.isAir);
+  assert.equal(saved(), undefined);
+  tick();
+  tick();
+  assert.equal(block.inventory.getItem(2).amount, 2);
+  assert.equal(block.inventory.getItem(4).amount, 3);
+  assert.equal(timers.length, 0);
+});
+
+test("a cold probe rejects briefly, caches the miss, then allows retry", async () => {
+  const { tick, system, block, timers, advance } = probeFixture();
+  block.inventory.setItem(2, new ItemStack("example:cold"));
+  tick();
+  await advance(1);
+  system.currentTick++;
+  tick();
+  await advance(20);
+  tick();
+  assert.equal(block.inventory.getItem(5).typeId, "better_smelters:recipe_registration_rejected");
+  system.currentTick += 24;
+  tick();
+  assert.equal(block.inventory.getItem(5).typeId, "better_smelters:recipe_registration_idle");
+  assert.equal(timers.length, 0);
+  system.currentTick += 6000;
+  tick();
+  assert.equal(timers.length, 1);
+});
+
+test("restart cleanup validates saved locations and never clears a replacement furnace", async () => {
+  for (const bad of ["[null]", "{", "null", '{"x":0,"y":0,"z":0}']) {
+    const f = probeFixture(bad);
+    assert.equal(f.timers.length, 0);
+    assert.equal(f.saved(), undefined);
+  }
+  const first = probeFixture();
+  first.block.inventory.setItem(2, new ItemStack("example:test"));
+  first.tick();
+  await first.advance(1);
+  for (const replaced of [true, false]) {
+    const { world, probe, saved, advance, timers } = probeFixture(first.saved());
+    probe.typeId = "minecraft:furnace";
+    probe.inventory.setItem(1, replaced ? new ItemStack("minecraft:coal") : first.probe.inventory.getItem(1));
+    probe.inventory.setItem(0, new ItemStack(replaced ? "minecraft:diamond" : "example:test", 45));
+    const event = { block: probe };
+    world.beforeEvents.playerInteractWithBlock.fire(event);
+    assert.equal(!!event.cancel, !replaced);
+    await advance(1);
+    assert.equal(probe.isAir, !replaced);
+    if (replaced) assert.equal(probe.inventory.getItem(0).amount, 45);
+    assert.equal(saved(), undefined);
+    assert.equal(timers.length, 0);
+  }
+});
+
+test("automation skips neighboring inventories when both destination slots are full", () => {
+  const { block, tick } = fixture();
+  block.inventory.setItem(2, new ItemStack("minecraft:raw_iron", 64));
+  block.inventory.setItem(3, new ItemStack("minecraft:coal", 64));
+  let reads = 0;
+  block.above = block.east = () => { reads++; };
+  tick();
+  assert.equal(reads, 0);
+});
+
+test("the queue drops stale requests and stays bounded during a burst", async () => {
+  const { block, tick, system, timers, advance } = probeFixture();
+  for (let i = 0; i < 65; i++) {
+    block.inventory.setItem(2, new ItemStack("example:burst_" + i));
+    tick();
+    const frame = i < 64 ? "0" : "idle";
+    assert.equal(block.inventory.getItem(5).typeId, "better_smelters:recipe_registration_" + frame);
+  }
+  system.currentTick += 41;
+  await advance(1);
+  assert.equal(timers.length, 0);
+});
+
+test("only the 256 most recent rejections stay cached even before expiry", async () => {
+  const { block, tick, system, timers, advance } = probeFixture();
+  for (let i = 0; i < 257; i++) {
+    block.inventory.setItem(2, new ItemStack("example:miss_" + i));
+    tick();
+    await advance(1);
+    system.currentTick++;
+    tick();
+    await advance(20);
+  }
+  assert(system.currentTick < 6000);
+  block.inventory.setItem(2, new ItemStack("example:miss_1"));
+  tick();
+  assert.equal(timers.length, 0);
+  block.inventory.setItem(2, new ItemStack("example:miss_0"));
+  tick();
+  assert.equal(timers.length, 1);
 });

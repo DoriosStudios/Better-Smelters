@@ -7,7 +7,7 @@ All 11 furnaces now store their inventories and smelting progress directly in th
 
 ## HIGHLIGHTS
 
-- Added a recipe registration indicator beside the fuel slot.
+- Added a recipe registration indicator around the ingredient slot.
 - Improved furnace slot order so Shift-click prioritizes the ingredient slot.
 - Learned recipes use Better Smelters processing after the first successful vanilla furnace test.
 
@@ -21,6 +21,7 @@ All 11 furnaces now store their inventories and smelting progress directly in th
 
 - **Better Smelters Furnaces**
     - Added automatic discovery of recipes that are missing from the built-in list. A temporary vanilla furnace verifies the output and yield before Better Smelters uses the recipe.
+    - Furnaces testing the same ingredient share a single check. Recipe discovery runs only when needed and verifies the temporary furnace before removing it.
     - Expanded built-in recipes for red sand, wet sponges, resin clumps, charcoal, leaf litter, glazed terracotta, and recycling metal equipment.
     - Corrected the smelting results for quartz blocks, stone bricks, and cobbled deepslate.
 

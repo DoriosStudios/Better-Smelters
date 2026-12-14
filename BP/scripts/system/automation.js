@@ -21,6 +21,8 @@ function adjacent(block, side) {
 }
 
 function pull(block, inventory, side, slot) {
+  const current = inventory.getItem(slot);
+  if (current && current.amount >= current.maxAmount) return;
   const source = adjacent(block, side);
   if (!source || source.inventory.emptySlotsCount === source.inventory.size) return;
   // Adjacent Better Smelters furnaces only expose their output to extraction.
